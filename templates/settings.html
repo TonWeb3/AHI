@@ -162,6 +162,26 @@
                                 <input type="number" step="any" min="0" max="100" x-model.number="form.ev.max_odds_cents" class="w-full bg-gray-700 border-none rounded-lg p-2 text-white text-sm focus:ring-2 focus:ring-blue-500 transition text-right">
                             </div>
                         </div>
+                        <div class="flex items-center justify-between pt-3 mt-3 border-t border-gray-700">
+                            <div>
+                                <label class="flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" x-model="form.ev.adx_filter_enabled" class="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500 bg-gray-700 border-gray-600">
+                                    <span class="text-sm font-bold text-emerald-400 uppercase tracking-wide">5m ADX(14) Trend Filter (Skip Ranging Chop)</span>
+                                </label>
+                                <p class="text-[10px] text-gray-400 mt-1 italic">ON = blocks Regular EV entries when 5m ADX(14) is below the threshold (default 20). Cuts drawdown in choppy/ranging markets.</p>
+                            </div>
+                            <div class="w-36 ml-4" x-show="form.ev.adx_filter_enabled">
+                                <label class="block text-gray-400 text-[10px] uppercase font-bold mb-1">Min 5m ADX</label>
+                                <input type="number" step="0.5" min="0" max="100" x-model.number="form.ev.adx_min" class="w-full bg-gray-700 border-none rounded-lg p-2 text-white text-sm focus:ring-2 focus:ring-emerald-500 transition text-right">
+                            </div>
+                        </div>
+                        <div class="pt-3 mt-3 border-t border-gray-700">
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input type="checkbox" x-model="form.ev.regime_vol_drift_enabled" class="w-4 h-4 rounded text-cyan-400 focus:ring-cyan-500 bg-gray-700 border-gray-600">
+                                <span class="text-sm font-bold text-cyan-400 uppercase tracking-wide">Regime-Conditional 300-Bar 5m Vol + Drift</span>
+                            </label>
+                            <p class="text-[10px] text-gray-400 mt-1 italic">ON = uses 300-bar 5m flat std-dev + non-zero drift, automatically switching to 12-bar short-window &sigma; when vol runs &ge;1.5&times; hot (GMM regime-conditional fix). OFF = default 1m EWMA zero-drift.</p>
+                        </div>
                         <div class="pt-3 mt-3 border-t border-gray-700">
                             <label class="flex items-center gap-2 cursor-pointer">
                                 <input type="checkbox" x-model="form.ev.use_clob_ws_book" class="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 bg-gray-700 border-gray-600">
@@ -347,6 +367,13 @@
                                 <p class="text-[10px] text-gray-400 mt-1 italic">Maximum longshot fills allowed in a single candle window (default 1).</p>
                             </div>
                         </div>
+                        <label class="flex items-center gap-3 text-white cursor-pointer pt-2 border-t border-gray-600/60">
+                            <input type="checkbox" x-model="form.longshot.enter_anytime" class="w-5 h-5 accent-cyan-400 rounded">
+                            <div>
+                                <span class="font-bold text-sm text-cyan-300">Enter Longshot Anytime (Ignore Last-60s Look Window)</span>
+                                <p class="text-[11px] text-gray-300">ON = allows Sniper, Maker, and Engine longshots to enter at any point during the candle window instead of waiting for the final Look Window seconds.</p>
+                            </div>
+                        </label>
                     </div>
 
                     <!-- ═══════════════════════════════════════════════════════════════════ -->
@@ -789,6 +816,7 @@
                 </div>
             </div>
 
+            
             <div class="flex justify-center sm:justify-end">
                 <button type="submit" class="w-full sm:w-auto bg-blue-600 hover:bg-blue-500 text-white font-black py-4 px-12 rounded-xl shadow-xl transition transform active:scale-95 duration-200">
                     SAVE CHANGES
@@ -1001,6 +1029,7 @@
                     one_at_a_time: true,
                     max_per_window: 1,
                     look_s: 60,
+                    enter_anytime: false,
                     cutoff_s: 0,
                     follow: 'position',
                     order_type: 'FOK',

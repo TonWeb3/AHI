@@ -19,6 +19,9 @@ EXHAUSTION_BARS = 6       # a Heiken-Ashi streak this long is over-extended → 
 IMPULSE_LOOKBACK_S = 8.0  # seconds for fresh Binance spot impulse confirmation
 IMPULSE_VOL_MULT = 0.25   # require spot move >= 0.25σ over IMPULSE_LOOKBACK_S
 IMPULSE_MIN_BPS = 0.00005 # 0.5 bps floor so micro bid-ask ticks don't pass as impulses
+MIN_ENTRY_PRICE_EV = 0.15 # block dead <=10c tokens on Regular EV (backtest: 0% WR)
+LATE_CUTOFF_5M_S = 30.0   # block new Regular EV entries in final 30s of 5m window
+LATE_CUTOFF_15M_S = 45.0  # block new Regular EV entries in final 45s of 15m window
 
 
 def _no_ev(reason: str) -> Dict[str, Any]:
@@ -85,6 +88,18 @@ def decide_ev(inputs: Dict[str, Any]) -> Dict[str, Any]:
             return _no_ev("rsi_oversold")
 
     # ── GATES ──
+    min_entry_price = inputs.get("minEntryPrice", MIN_ENTRY_PRICE_EV)
+    if min_entry_price is not None and price < float(min_entry_price):
+        return _no_ev(f"price_{price:.3f}_below_{float(min_entry_price):.2f}")
+    time_left_s = inputs.get("timeLeftSec")
+    min_time_left_s = inputs.get("minTimeLeftSec")
+    if time_left_s is not None and min_time_left_s is not None and float(time_left_s) <= float(min_time_left_s):
+        return _no_ev(f"late_window_{float(time_left_s):.1f}s_le_{float(min_time_left_s):.0f}s")
+    if inputs.get("adxFilterEnabled"):
+        adx_min = float(inputs.get("adxMin", 20.0) or 20.0)
+        adx_val = inputs.get("adx5m")
+        if adx_val is not None and float(adx_val) < adx_min:
+            return _no_ev(f"adx5m_{float(adx_val):.1f}_below_{adx_min:g}")
     if p < min_prob:
         return _no_ev(f"prob_{p:.2f}_below_{min_prob:.2f}")
     if ev < ev_threshold:

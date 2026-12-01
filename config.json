@@ -1,6 +1,6 @@
 {
   "mode": "paper",
-  "paper_balance_usd": 1000.0,
+  "paper_balance_usd": 1000,
   "private_key": "",
   "live": {
     "funder_address": "",
@@ -36,7 +36,10 @@
     "max_book_age_s": 3,
     "max_odds_enabled": false,
     "max_odds_cents": 25,
-    "use_clob_ws_book": true
+    "use_clob_ws_book": false,
+    "adx_filter_enabled": false,
+    "adx_min": 20,
+    "regime_vol_drift_enabled": false
   },
   "underdog": {
     "enabled": false,
@@ -71,15 +74,15 @@
     "one_at_a_time_rule": "taken",
     "max_per_window": 1,
     "look_s": 60.0,
-    "cutoff_s": 3.0,
-    "follow": "either",
-    "order_type": "FOK",
+    "cutoff_s": 0,
+    "follow": "position",
+    "order_type": "FAK",
     "sniper_enabled": true,
-    "sniper_order_type": "FOK",
+    "sniper_order_type": "",
     "sniper_stake_pct": 1.0,
-    "sniper_max_price": 0.04,
+    "sniper_max_price": 0.05,
     "maker_enabled": true,
-    "maker_order_type": "GTD",
+    "maker_order_type": "",
     "maker_stake_pct": 1.0,
     "engine_enabled": true,
     "engine_max_price": 0.1,
@@ -88,8 +91,9 @@
     "engine_stake_pct": 1.0,
     "maker": {
       "price": 0.01,
-      "min_prob": 0.2,
-      "max_ask": 1.0
+      "min_prob": 0.55,
+      "max_ask": 0.03,
+      "require_open_pos": true
     },
     "bands": {
       "final": {
@@ -98,17 +102,21 @@
         "max_price": 0.04
       }
     },
-    "engine_order_type": ""
+    "engine_order_type": "",
+    "enter_anytime": false,
+    "sniper_min_chance": 0.0,
+    "sniper_min_multiple": 0.0,
+    "engine_own_slot": true
   },
   "entry_quote": {
-    "log": true,
-    "timing": true,
+    "log": false,
+    "timing": false,
     "watch_s": 5.0
   },
   "settlement": {
     "authoritative_settle_wait_s": 90,
-    "redeem_after_resolution": true,
-    "confirm_official": true
+    "redeem_after_resolution": false,
+    "confirm_official": false
   },
   "flip": {
     "enabled": false,
@@ -117,8 +125,8 @@
   },
   "telegram": {
     "enabled": false,
-    "bot_token": "839421...R-to",
-    "trigger_balance": 2000
+    "bot_token": "",
+    "trigger_balance": 200
   },
   "chainlink": {
     "polygon_rpc_url": "https://polygon-rpc.com",
@@ -136,12 +144,12 @@
   "inputs": {
     "delay_log": false,
     "summary_min": 10.0,
-    "binance_both": false,
+    "binance_both": true,
     "binance_first": "",
-    "book_both": false,
-    "book_light": false,
-    "book_thread": false,
-    "top_of_book": false
+    "book_both": true,
+    "book_light": true,
+    "book_thread": true,
+    "top_of_book": true
   },
   "auth": {
     "username": "admin",

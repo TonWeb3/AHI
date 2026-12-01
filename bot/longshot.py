@@ -32,6 +32,7 @@ DEFAULTS: Dict[str, Any] = {
     "only_without_regular_trade": False,  # True = only enter longshot when NO regular trade exists in this window
     "max_per_window": 1,       # long-shot trades per 15m window
     "look_s": 60,              # final minute look window in seconds
+    "enter_anytime": False,    # True = ignore look_s and allow longshot entry anytime in the window
     "cutoff_s": 0.0,           # no new long shots in the last N seconds (0 = until close)
     "follow": "position",      # "position": follow open trade; "either" / "any": any direction
     "order_type": "FOK",       # order type: FOK / FAK
@@ -303,10 +304,13 @@ def describe(cfg: Dict[str, Any]) -> str:
         parts.append(f"engine ≤{float(cfg.get('engine_max_price', 0.10)) * 100:g}¢")
     follow = f", follow: {cfg.get('follow', 'position')}"
     one_str = " | 1-at-a-time on" if one_at_a_time_on(cfg) else " | 1-at-a-time off"
-    return f"max {cfg.get('max_per_window', 1)}/window, last {cfg.get('look_s', 60)}s{follow}{one_str} | " + " | ".join(parts)
+    win_str = "anytime" if cfg.get("enter_anytime") else f"last {cfg.get('look_s', 60)}s"
+    return f"max {cfg.get('max_per_window', 1)}/window, {win_str}{follow}{one_str} | " + " | ".join(parts)
 
 
 def max_look_s(cfg: Dict[str, Any]) -> float:
+    if (cfg or {}).get("enter_anytime"):
+        return 9000.0
     return float((cfg or {}).get("look_s", 60.0))
 
 
@@ -396,6 +400,8 @@ def maker_live(cfg: Dict[str, Any]) -> bool:
 
 
 def eval_look_s(cfg: Dict[str, Any]) -> float:
+    if (cfg or {}).get("enter_anytime"):
+        return 9000.0
     return float((cfg or {}).get("look_s", 60.0))
 
 
@@ -589,7 +595,7 @@ def decide(p_up: float, books: Dict[str, Dict[str, Optional[float]]], secs_left:
         for name, band in (cfg.get("bands") or {}).items():
             if not band.get("enabled", True):
                 continue
-            look = float(band.get("look_s") or cfg.get("look_s", 60.0))
+            look = 9000.0 if cfg.get("enter_anytime") else float(band.get("look_s") or cfg.get("look_s", 60.0))
             if secs_left > look:
                 continue
             ask_min = float(band.get("ask_min", 0.01))

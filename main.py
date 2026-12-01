@@ -1909,9 +1909,10 @@ def _le_kind(decision: Dict[str, Any], market_prices: Dict[str, Any], market: Di
         min_s = float(cfg.get("engine_min_seconds_left", 0.0) if cfg.get("engine_min_seconds_left") is not None else 0.0)
         if secs_left <= min_s:
             return "le_too_late"
-        look_s = float(cfg.get("look_s", 60.0) if cfg.get("look_s") is not None else 60.0)
-        if look_s > 0 and secs_left > look_s:
-            return "le_outside_look_window"
+        if not cfg.get("enter_anytime"):
+            look_s = float(cfg.get("look_s", 60.0) if cfg.get("look_s") is not None else 60.0)
+            if look_s > 0 and secs_left > look_s:
+                return "le_outside_look_window"
     return "longshot"
 
 
@@ -2041,6 +2042,7 @@ async def _le_final_check(ctx: Dict[str, Any], reason: str, now: float):
         "priceDown": market_down,
         "minProb": settings.MIN_PROB_EV,
         "evThreshold": settings.EV_THRESHOLD,
+        "minEntryPrice": 0.0,
         "maxOddsEnabled": getattr(settings, "MAX_ODDS_ENABLED", False),
         "maxOddsCents": getattr(settings, "MAX_ODDS_CENTS", 25.0),
         "rsi": ctx["rsi"],
@@ -3895,7 +3897,7 @@ async def evaluate_entry(reason: str = "event"):
         tau_s = max(0.5, (float(ctx_end_ts) - now) if ctx_end_ts else (ctx["time_left_min"] * 60.0 - max(0.0, now - ctx.get("built_at", now))))
         sigma_s = ctx.get("sigma_s")
         model_spot = basis_tracker.adjust(spot_price, now) if ctx.get("use_basis") else spot_price
-        fair_up = indicators.fair_prob_up(model_spot, ctx["target_open"], tau_s, sigma_s)
+        fair_up = indicators.fair_prob_up(model_spot, ctx["target_open"], tau_s, sigma_s, drift_per_s=ctx.get("drift_s", 0.0))
 
         market_up = ctx["prices"]["up"]
         market_down = ctx["prices"]["down"]
@@ -3932,6 +3934,11 @@ async def evaluate_entry(reason: str = "event"):
                 "priceDown": market_down,
                 "minProb": settings.MIN_PROB_EV,
                 "evThreshold": settings.EV_THRESHOLD,
+                "timeLeftSec": tau_s,
+                "minTimeLeftSec": engines.LATE_CUTOFF_5M_S if settings.CANDLE_WINDOW_MINUTES <= 5 else engines.LATE_CUTOFF_15M_S,
+                "adxFilterEnabled": getattr(settings, "ADX_FILTER_ENABLED", False),
+                "adxMin": getattr(settings, "ADX_MIN", 20.0),
+                "adx5m": ctx.get("adx_5m"),
                 "maxOddsEnabled": getattr(settings, "MAX_ODDS_ENABLED", False),
                 "maxOddsCents": getattr(settings, "MAX_ODDS_CENTS", 25.0),
                 "rsi": ctx["rsi"],
@@ -4176,6 +4183,7 @@ async def evaluate_longshot(reason: str = "event"):
                     "priceDown": books["DOWN"]["ask"],
                     "minProb": settings.MIN_PROB_EV,
                     "evThreshold": settings.EV_THRESHOLD,
+                    "minEntryPrice": 0.0,
                     "maxOddsEnabled": True,
                     "maxOddsCents": sniper_max_px * 100.0,
                     "rsi": ctx.get("rsi"),
@@ -4732,6 +4740,7 @@ async def update_loop():
             consec = indicators.count_consecutive(indicators.compute_heiken_ashi(klines_1m)) if len(klines_1m) >= 2 else {"color": None, "count": 0}
 
             consec_5m = indicators.count_consecutive(indicators.compute_heiken_ashi(klines_5m)) if len(klines_5m) >= 2 else {"color": None, "count": 0}
+            adx_5m = indicators.compute_adx(klines_5m, 14) if len(klines_5m) >= 29 else None
 
             EB = engines.EXHAUSTION_BARS
             def _is(color, count, want):
@@ -4739,10 +4748,20 @@ async def update_loop():
 
             ha_exhausted_green = _is(consec["color"], consec["count"], "green") or _is(consec_5m["color"], consec_5m["count"], "green")
             ha_exhausted_red = _is(consec["color"], consec["count"], "red") or _is(consec_5m["color"], consec_5m["count"], "red")
-            sigma_s = (indicators.ewma_vol_per_sqrt_s(klines_1m, span=30, bar_seconds=60.0)
-                       or indicators.ewma_vol_per_sqrt_s(klines_5m, span=12, bar_seconds=300.0))
+            drift_s = 0.0
+            if getattr(settings, "REGIME_VOL_DRIFT_ENABLED", False):
+                _rv_sig, _rv_drift, _ = indicators.regime_vol_drift_per_s(klines_5m, long_lookback=300, short_lookback=12, hot_ratio=1.5)
+                if _rv_sig:
+                    sigma_s = _rv_sig
+                    drift_s = _rv_drift
+                else:
+                    sigma_s = (indicators.ewma_vol_per_sqrt_s(klines_1m, span=30, bar_seconds=60.0)
+                               or indicators.ewma_vol_per_sqrt_s(klines_5m, span=12, bar_seconds=300.0))
+            else:
+                sigma_s = (indicators.ewma_vol_per_sqrt_s(klines_1m, span=30, bar_seconds=60.0)
+                           or indicators.ewma_vol_per_sqrt_s(klines_5m, span=12, bar_seconds=300.0))
             sigma_5m = (sigma_s * math.sqrt(300.0)) if sigma_s else None
-            drift_5m = 0.0
+            drift_5m = drift_s * 300.0
 
             timing = get_candle_window_timing()
             poly_market = poly_snapshot.get("market") if poly_snapshot.get("ok") else None
@@ -4838,7 +4857,7 @@ async def update_loop():
                 else:
                     decision = {"action": "NO_TRADE", "side": None, "phase": phase_label, "strength": phase_label, "reason": "no_strike_window_skipped"}
             else:
-                fair_prob_up = indicators.fair_prob_up(model_spot or 0, target_open, tau_s, sigma_s)
+                fair_prob_up = indicators.fair_prob_up(model_spot or 0, target_open, tau_s, sigma_s, drift_per_s=drift_s)
                 if is_ud_on:
                     mkt_id = str(poly_market.get("id")) if poly_market else None
                     if mkt_id and state.get("tp_sl_locked_market") == mkt_id:
@@ -4866,6 +4885,11 @@ async def update_loop():
                         "priceDown": market_down,
                         "minProb": settings.MIN_PROB_EV,
                         "evThreshold": settings.EV_THRESHOLD,
+                        "timeLeftSec": time_left_min * 60.0,
+                        "minTimeLeftSec": engines.LATE_CUTOFF_5M_S if settings.CANDLE_WINDOW_MINUTES <= 5 else engines.LATE_CUTOFF_15M_S,
+                        "adxFilterEnabled": getattr(settings, "ADX_FILTER_ENABLED", False),
+                        "adxMin": getattr(settings, "ADX_MIN", 20.0),
+                        "adx5m": adx_5m,
                         "maxOddsEnabled": getattr(settings, "MAX_ODDS_ENABLED", False),
                         "maxOddsCents": getattr(settings, "MAX_ODDS_CENTS", 25.0),
                         "rsi": rsi_now,
@@ -4953,8 +4977,8 @@ async def update_loop():
                     ls_ctx = {
                         "built_at": time.time(), "end_ts": ls_end, "start_ms": start_ms,
                         "strike_open": strike_open, "strike_source": strike_source, "target_open": target_open, "use_basis": use_basis,
-                        "sigma_s": sigma_s, "sigma_5m": sigma_5m, "drift_5m": 0.0,
-                        "rsi": rsi_now, "ha_exhausted_green": ha_exhausted_green, "ha_exhausted_red": ha_exhausted_red,
+                        "sigma_s": sigma_s, "sigma_5m": sigma_5m, "drift_s": drift_s, "drift_5m": drift_5m,
+                        "rsi": rsi_now, "adx_5m": adx_5m, "ha_exhausted_green": ha_exhausted_green, "ha_exhausted_red": ha_exhausted_red,
                         "prices": poly_snapshot.get("prices", {}), "token_ids": poly_snapshot.get("token_ids", {}),
                         "orderbook": poly_snapshot.get("orderbook", {}), "market": poly_snapshot["market"],
                     }
@@ -5983,6 +6007,9 @@ async def get_settings():
             "max_book_age_s": settings.MAX_BOOK_AGE_S,
             "max_odds_enabled": getattr(settings, "MAX_ODDS_ENABLED", False),
             "max_odds_cents": getattr(settings, "MAX_ODDS_CENTS", 25.0),
+            "adx_filter_enabled": getattr(settings, "ADX_FILTER_ENABLED", False),
+            "adx_min": getattr(settings, "ADX_MIN", 20.0),
+            "regime_vol_drift_enabled": getattr(settings, "REGIME_VOL_DRIFT_ENABLED", False),
             "use_clob_ws_book": getattr(settings, "USE_CLOB_WS_BOOK", True)
         },
         "flip": {
@@ -6329,6 +6356,15 @@ async def post_settings(new_settings: Dict[str, Any]):
                 settings.MAX_ODDS_CENTS = float(e["max_odds_cents"])
             except (TypeError, ValueError):
                 pass
+        if "adx_filter_enabled" in e:
+            settings.ADX_FILTER_ENABLED = bool(e["adx_filter_enabled"])
+        if "adx_min" in e:
+            try:
+                settings.ADX_MIN = float(e["adx_min"])
+            except (TypeError, ValueError):
+                pass
+        if "regime_vol_drift_enabled" in e:
+            settings.REGIME_VOL_DRIFT_ENABLED = bool(e["regime_vol_drift_enabled"])
         if "use_clob_ws_book" in e:
             old_wsb = getattr(settings, "USE_CLOB_WS_BOOK", True)
             settings.USE_CLOB_WS_BOOK = bool(e["use_clob_ws_book"])

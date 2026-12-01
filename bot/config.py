@@ -127,6 +127,9 @@ class Settings(BaseSettings):
     MAX_BOOK_AGE_S: float = 3.0
     MAX_ODDS_ENABLED: bool = False      # only enter if odds are <= MAX_ODDS_CENTS (cheap underdog entries)
     MAX_ODDS_CENTS: float = 25.0        # max odds threshold in cents (default 25c)
+    ADX_FILTER_ENABLED: bool = False    # skip ranging chop when 5m ADX(14) < ADX_MIN
+    ADX_MIN: float = 20.0               # minimum 5m ADX(14) required when ADX_FILTER_ENABLED is on
+    REGIME_VOL_DRIFT_ENABLED: bool = False  # use regime-conditional 300-bar 5m std-dev + non-zero drift
     USE_CLOB_WS_BOOK: bool = True       # True = live CLOB WS book (incremental subscribe); False = 1s REST polls only
 
     # After a window expires, wait this long for Polymarket to publish its OFFICIAL
@@ -592,6 +595,12 @@ def load_settings():
                     base_settings.MAX_ODDS_ENABLED = _to_bool(ev["max_odds_enabled"], base_settings.MAX_ODDS_ENABLED)
                 if "max_odds_cents" in ev:
                     base_settings.MAX_ODDS_CENTS = _to_float(ev["max_odds_cents"], base_settings.MAX_ODDS_CENTS)
+                if "adx_filter_enabled" in ev:
+                    base_settings.ADX_FILTER_ENABLED = _to_bool(ev["adx_filter_enabled"], base_settings.ADX_FILTER_ENABLED)
+                if "adx_min" in ev:
+                    base_settings.ADX_MIN = _to_float(ev["adx_min"], base_settings.ADX_MIN)
+                if "regime_vol_drift_enabled" in ev:
+                    base_settings.REGIME_VOL_DRIFT_ENABLED = _to_bool(ev["regime_vol_drift_enabled"], base_settings.REGIME_VOL_DRIFT_ENABLED)
                 if "use_clob_ws_book" in ev:
                     base_settings.USE_CLOB_WS_BOOK = _to_bool(ev["use_clob_ws_book"], base_settings.USE_CLOB_WS_BOOK)
 

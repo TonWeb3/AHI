@@ -106,11 +106,44 @@ def ewma_vol_per_sqrt_s(candles: List[Dict], span: int = 30, bar_seconds: float 
     return float(math.sqrt(var) / math.sqrt(float(bar_seconds)))
 
 
+def regime_vol_drift_per_s(candles_5m: List[Dict], long_lookback: int = 300,
+                           short_lookback: int = 12, hot_ratio: float = 1.5):
+    """Regime-conditional 300-bar 5m flat std-dev + non-zero drift scaled to per-second.
+
+    Compares a short recent window (`short_lookback` 5m bars) against the long
+    baseline (`long_lookback` 5m bars). When recent volatility is running hot
+    (`sigma_short > hot_ratio * sigma_long`), switches to `sigma_short` so the
+    fair-prob z-score doesn't get overconfident during calm->volatile regime shifts.
+    Returns (sigma_per_sqrt_s, drift_per_s, regime_label) or (None, 0.0, 'calm').
+    """
+    drift_long, sigma_long = realized_drift_vol(candles_5m, lookback=long_lookback)
+    if sigma_long is None or sigma_long <= 0.0:
+        return None, 0.0, "calm"
+    closes_s = [float(c["close"]) for c in candles_5m[-(short_lookback + 1):] if c.get("close") and float(c["close"]) > 0]
+    sigma_short = None
+    if len(closes_s) >= 6:
+        rets_s = np.diff(np.log(np.asarray(closes_s, dtype=float)))
+        rets_s = rets_s[np.isfinite(rets_s)]
+        if len(rets_s) >= 5:
+            sigma_short = float(np.std(rets_s))
+    if sigma_short is not None and sigma_short > float(hot_ratio) * sigma_long:
+        sigma_eff = sigma_short
+        regime = "volatile"
+    else:
+        sigma_eff = sigma_long
+        regime = "calm"
+    sigma_per_sqrt_s = float(sigma_eff) / math.sqrt(300.0)
+    drift_per_s = float(drift_long or 0.0) / 300.0
+    return sigma_per_sqrt_s, drift_per_s, regime
+
+
 def fair_prob_up(current_price: float, strike: float, tau_s: float,
-                 sigma_per_sqrt_s: Optional[float]) -> float:
-    """Zero-drift continuous-time GBM probability that price closes ABOVE `strike`
+                 sigma_per_sqrt_s: Optional[float],
+                 drift_per_s: float = 0.0) -> float:
+    """Continuous-time GBM probability that price closes ABOVE `strike`
     after `tau_s` remaining seconds:
-        z = ln(spot / strike) / (sigma * sqrt(tau_s))
+        mu = (drift_per_s - 0.5 * sigma^2) * tau_s   (when drift_per_s != 0)
+        z = (ln(spot / strike) + mu) / (sigma * sqrt(tau_s))
         P(S_T > K) = Phi(z) = 0.5 * erfc(-z / sqrt(2))
     Returns 0..1.
     """
@@ -119,10 +152,12 @@ def fair_prob_up(current_price: float, strike: float, tau_s: float,
     tau = max(float(tau_s), 0.5)
     if sigma_per_sqrt_s is None or sigma_per_sqrt_s <= 0:
         return 1.0 if current_price > strike else (0.5 if current_price == strike else 0.0)
-    sd = float(sigma_per_sqrt_s) * math.sqrt(tau)
+    sig = float(sigma_per_sqrt_s)
+    sd = sig * math.sqrt(tau)
     if sd <= 0:
         return 1.0 if current_price > strike else (0.5 if current_price == strike else 0.0)
-    z = math.log(current_price / strike) / sd
+    mu = ((float(drift_per_s) - 0.5 * sig * sig) * tau) if drift_per_s else 0.0
+    z = (math.log(current_price / strike) + mu) / sd
     prob = 0.5 * math.erfc(-z / math.sqrt(2.0))
     return float(min(1.0, max(0.0, prob)))
 
@@ -174,3 +209,44 @@ class BasisTracker:
             adj = float(binance_spot) - float(self.value)
             return adj if adj > 0 else float(binance_spot)
         return float(binance_spot)
+
+
+def compute_adx(candles: List[Dict], period: int = 14) -> Optional[float]:
+    """Wilder's smoothed ADX(period) from OHLC candle dicts (e.g. 5m klines)."""
+    if not candles or len(candles) < (2 * period + 1):
+        return None
+    h = [c.get("high") for c in candles]
+    l = [c.get("low") for c in candles]
+    c = [c.get("close") for c in candles]
+    if any(x is None for x in h) or any(x is None for x in l) or any(x is None for x in c):
+        return None
+    n = len(c)
+    tr = [0.0] * n
+    pdm = [0.0] * n
+    mdm = [0.0] * n
+    for i in range(1, n):
+        tr[i] = max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1]))
+        up = h[i] - h[i - 1]
+        dn = l[i - 1] - l[i]
+        pdm[i] = up if (up > dn and up > 0.0) else 0.0
+        mdm[i] = dn if (dn > up and dn > 0.0) else 0.0
+    atr = sum(tr[1 : period + 1])
+    sp = sum(pdm[1 : period + 1])
+    sm = sum(mdm[1 : period + 1])
+    dx_list: List[float] = []
+    adx_val: Optional[float] = None
+    for i in range(period, n):
+        if i > period:
+            atr = atr - atr / period + tr[i]
+            sp = sp - sp / period + pdm[i]
+            sm = sm - sm / period + mdm[i]
+        pdi = (100.0 * sp / atr) if atr > 0.0 else 0.0
+        mdi = (100.0 * sm / atr) if atr > 0.0 else 0.0
+        denom = pdi + mdi
+        dx = (100.0 * abs(pdi - mdi) / denom) if denom > 0.0 else 0.0
+        dx_list.append(dx)
+        if len(dx_list) == period:
+            adx_val = sum(dx_list) / period
+        elif len(dx_list) > period and adx_val is not None:
+            adx_val = (adx_val * (period - 1) + dx) / period
+    return adx_val
