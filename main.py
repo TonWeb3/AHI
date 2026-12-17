@@ -6646,5 +6646,5 @@ async def get_history():
 
 if __name__ == "__main__":
     import uvicorn
-    port = int(os.getenv("PORT", 8013))
+    port = int(os.getenv("PORT", 8067))
     uvicorn.run(app, host="127.0.0.1", port=port)
